@@ -1,0 +1,256 @@
+<!doctype html><html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Sword + Staff — Skyreach</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#91c9e8;font-family:system-ui,sans-serif}canvas{display:block;width:100%;height:100%;touch-action:none}#hud{position:fixed;top:12px;left:12px;color:white;text-shadow:0 2px 5px #17334a;font-weight:800;pointer-events:none}#hud small{display:block;font-weight:500;font-size:12px}#help{position:fixed;top:12px;right:12px;color:white;text-shadow:0 2px 5px #17334a;text-align:right;font-size:12px;pointer-events:none}#pad{position:fixed;bottom:16px;left:14px;display:grid;grid-template-columns:48px 48px 48px;grid-template-rows:48px 48px;gap:5px}button{border:1px solid #ffffff99;border-radius:13px;background:#173c58dd;color:white;padding:10px 13px;font-weight:750;font-size:13px;box-shadow:0 3px 10px #1235;touch-action:none}#pad button{padding:0;font-size:20px}#up{grid-column:2}#left{grid-column:1;grid-row:2}#down{grid-column:2;grid-row:2}#right{grid-column:3;grid-row:2}#actions{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);display:flex;gap:8px}#message{position:fixed;bottom:126px;left:50%;transform:translateX(-50%);color:white;background:#173c58dd;border-radius:12px;padding:8px 13px;font-size:13px;white-space:nowrap;max-width:90%;text-align:center}@media(min-width:800px){#actions{left:auto;right:18px;transform:none}}
+
+#floatingBars{position:fixed;inset:0;pointer-events:none;overflow:hidden}.floatbar{position:absolute;left:0;top:0;width:116px;transform:translate(-50%,-100%);text-align:center;filter:drop-shadow(0 2px 3px #10202dcc);display:none}.barname{font-size:10px;font-weight:900;letter-spacing:.5px;color:#fff;text-shadow:0 1px 3px #071522;white-space:nowrap;margin-bottom:3px}.bartrack{height:7px;border:1px solid #f7f4e9;border-radius:9px;background:#241f2a;overflow:hidden;box-shadow:0 1px 4px #1119}.bartrack i{display:block;height:100%;width:100%;background:linear-gradient(90deg,#49d68c,#a8f58c);border-radius:9px;transition:width .18s}.enemybar{width:126px}.enemybar .bartrack i{background:linear-gradient(90deg,#ff684f,#ffb35e)}
+</style></head><body>
+<canvas id="game"></canvas><div id="hud">SKYREACH <small>THE FLOATING FRONTIER • Level 1</small></div><div id="help">WASD / arrows to move<br>Drag to look • Space to jump</div>
+<div id="pad"><button id="up">▲</button><button id="left">◀</button><button id="down">▼</button><button id="right">▶</button></div><div id="actions"><button id="jump">JUMP</button><button id="attack">ATTACK</button><button id="interact">INTERACT</button><button id="camera">CAMERA: THIRD</button><button id="reset">RESET</button><button id="pray">PRAY</button></div><div id="message">Welcome to Skyreach. Explore the island!</div>
+<div id="floatingBars"><div class="floatbar" id="playerBar"><div class="barname">YOU · MAGE <span id="playerHP">100</span>/100</div><div class="bartrack"><i id="playerFill"></i></div></div><div class="floatbar enemybar" id="enemyBar"><div class="barname"><span id="enemyName">EMBER DEMON</span> <span id="demonHP">60</span></div><div class="bartrack"><i id="enemyFill"></i></div></div></div><div id="quest" style="position:fixed;top:76px;left:12px;color:white;background:#173c58c9;border:1px solid #ffffff55;border-radius:10px;padding:8px 11px;font-size:12px;line-height:1.45;text-shadow:0 1px 3px #102638">FIELD JOURNAL<br>Find the Sky Crystal<br><span id="crystalState">Crystal: undiscovered</span><br><span id="weaponState">Weapon: training staff</span><br><span id="demonState">Demon: alive</span><br><span id="divineState">Divine favour: 0</span></div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'), gl=canvas.getContext('webgl',{antialias:true,alpha:false});
+const msg=document.getElementById('message');
+if(!gl){msg.textContent='This browser cannot start WebGL. Try opening this file in Safari.';return;}
+const vs=`attribute vec3 p; attribute vec3 c; attribute vec3 n; uniform mat4 mvp; varying vec3 col; varying float light; void main(){gl_Position=mvp*vec4(p,1.0);col=c;vec3 N=normalize(n);vec3 L=normalize(vec3(-0.35,0.82,0.44));float diffuse=max(0.0,dot(N,L));float rim=pow(1.0-max(0.0,N.y),2.0);light=0.66+0.46*diffuse+0.08*rim;}`;
+const fs=`precision mediump float; varying vec3 col; varying float light; void main(){gl_FragColor=vec4(col*light,1.0);}`;
+function shader(type,src){let s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;}
+let prog;try{prog=gl.createProgram();gl.attachShader(prog,shader(gl.VERTEX_SHADER,vs));gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,fs));gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog));}catch(e){msg.textContent='Graphics could not start: '+e.message;return;}
+gl.useProgram(prog);const ap=gl.getAttribLocation(prog,'p'),ac=gl.getAttribLocation(prog,'c'),an=gl.getAttribLocation(prog,'n'),um=gl.getUniformLocation(prog,'mvp');
+const verts=[];function tri(a,b,c,col){let u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]],nn=norm([u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]);for(const q of [a,b,c])verts.push(q[0],q[1],q[2],col[0],col[1],col[2],nn[0],nn[1],nn[2]);}
+function quad(a,b,c,d,col){tri(a,b,c,col);tri(a,c,d,col)}
+function box(x,y,z,w,h,d,col){let X=x-w/2,Y=y-h/2,Z=z-d/2,A=[X,Y,Z],B=[X+w,Y,Z],C=[X+w,Y+h,Z],D=[X,Y+h,Z],E=[X,Y,Z+d],F=[X+w,Y,Z+d],G=[X+w,Y+h,Z+d],H=[X,Y+h,Z+d];quad(A,B,C,D,col);quad(F,E,H,G,col);quad(E,A,D,H,col);quad(B,F,G,C,col);quad(D,C,G,H,col);quad(E,F,B,A,col);}
+function cone(x,y,z,r,h,n,col){for(let i=0;i<n;i++){let a=i*2*Math.PI/n,b=(i+1)*2*Math.PI/n;tri([x,y+h/2,z],[x+Math.cos(a)*r,y-h/2,z+Math.sin(a)*r],[x+Math.cos(b)*r,y-h/2,z+Math.sin(b)*r],col);}}
+function sphere(x,y,z,r,col,seg=16,rings=10){for(let j=0;j<rings;j++){let p1=-Math.PI/2+j*Math.PI/rings,p2=-Math.PI/2+(j+1)*Math.PI/rings;for(let i=0;i<seg;i++){let a=i*2*Math.PI/seg,b=(i+1)*2*Math.PI/seg;let v=(p,t)=>[x+r*Math.cos(p)*Math.cos(t),y+r*Math.sin(p),z+r*Math.cos(p)*Math.sin(t)];quad(v(p1,a),v(p1,b),v(p2,b),v(p2,a),col);}}}
+// floating island base, grassy top and rocky underside
+cone(0,-2.2,0,16.2,5.2,10,[.39,.29,.21]);for(let i=0;i<48;i++){let a=i*Math.PI*2/48,b=(i+1)*Math.PI*2/48;tri([0,.52,0],[16.1*Math.cos(a),.52,16.1*Math.sin(a)],[16.1*Math.cos(b),.52,16.1*Math.sin(b)],[.25,.49,.27]);}
+// scattered grass patches
+for(let i=0;i<55;i++){let a=i*2.399,r=2+Math.sqrt(i/55)*13;let x=Math.cos(a)*r,z=Math.sin(a)*r;box(x,.64,z,.45,.08,.38,[.34,.68,.34]);}
+// winding pale stone path across the island
+for(let i=0;i<22;i++){let t=i/21,x=-2+8*t,z=5-12*t+Math.sin(t*6)*1.2;box(x,.59,z,1.05,.09,.72,[.55,.52,.42]);}
+// trees
+const obstacles=[];function obstacle(x,z,r){obstacles.push({x,z,r});}
+function tree(x,z,s){box(x,.9*s,z,.38*s,1.8*s,.38*s,[.31,.19,.11]);box(x-.28*s,1.42*s,z,.16*s,.72*s,.16*s,[.34,.21,.12]);box(x+.30*s,1.55*s,z,.16*s,.66*s,.16*s,[.34,.21,.12]);sphere(x,2.05*s,z,1.02*s,[.10,.34,.19],18,11);sphere(x-.48*s,2.34*s,z+.08,.70*s,[.15,.43,.22],16,10);sphere(x+.48*s,2.30*s,z-.10,.73*s,[.12,.38,.19],16,10);sphere(x,2.70*s,z,.56*s,[.19,.48,.25],14,9);obstacle(x,z,.9*s);}
+tree(-7,-5,1.1);tree(-10,1,.85);tree(8,-7,1.15);tree(10,3,1);tree(-3,9,.8);tree(5,9,.9);
+function rock(x,z,s){sphere(x,.65*s,z,s,[.43,.48,.5],7,5);obstacle(x,z,s);}
+rock(-5,3,1);rock(6,1,.8);rock(2,-10,1.2);rock(-12,-3,.75);
+// cottage
+box(-1,1.75,-8,4,2.8,3.5,[.79,.67,.48]);box(-1,.85,-6.18,.85,1.7,.12,[.30,.19,.13]);box(-2.05,2.15,-6.18,.55,.65,.12,[.25,.67,.77]);box(.05,2.15,-6.18,.55,.65,.12,[.25,.67,.77]);
+// peaked roof
+const roof=[[-3.3,3.2,-9.8],[-1,4.9,-9.8],[1.3,3.2,-9.8],[-3.3,3.2,-6.2],[-1,4.9,-6.2],[1.3,3.2,-6.2]];tri(roof[0],roof[1],roof[4],[.35,.20,.34]);tri(roof[0],roof[4],roof[3],[.35,.20,.34]);tri(roof[1],roof[2],roof[5],[.4,.23,.36]);tri(roof[1],roof[5],roof[4],[.4,.23,.36]);tri(roof[3],roof[4],roof[5],[.32,.18,.32]);obstacle(-1,-8,2.4);
+// Japanese weapon shrine: a torii gate, stone altar, and sealed katana
+box(-8,.9,5,.32,3.0,.32,[.55,.16,.12]);box(-5.2,.9,5,.32,3.0,.32,[.55,.16,.12]);box(-6.6,2.45,5,3.5,.32,.48,[.62,.20,.14]);box(-6.6,2.82,5,4.1,.22,.58,[.62,.20,.14]);box(-6.6,.68,6.0,2.1,.45,1.35,[.48,.49,.48]);box(-6.6,1.05,6.0,.42,.32,.42,[.68,.61,.42]);cone(-6.6,1.55,6.0,.12,.9,6,[.75,.82,.91]);sphere(-6.6,2.12,6.0,.19,[.38,.75,.95],12,8);obstacle(-6.6,6.0,1.45);
+// pond rim and crystal
+sphere(7,.73,6,2.6,[.10,.57,.68],14,3);sphere(7,.79,6,2.2,[.13,.72,.79],14,3);
+cone(3,1.45,2, .72,1.7,6,[.34,.75,.93]);cone(4,1.7,2,.55,2.1,6,[.55,.39,.9]);obstacle(3.6,2,1.1);
+// Graphics upgrade: shrine details, lanterns, flower beds, mushrooms and floating crystal formations.
+// Stone stepping-stones and carved edging make the main trail feel hand-built.
+for(let i=0;i<15;i++){let t=i/14,x=-2+8*t,z=5-12*t+Math.sin(t*6)*1.2;box(x-.62,.57,z+.42,.12,.18,.12,[.39,.40,.39]);box(x+.62,.57,z-.34,.12,.18,.12,[.39,.40,.39]);}
+// Warm shrine lanterns with glowing cores.
+function lantern(x,z){box(x,.95,z,.42,.72,.42,[.27,.25,.23]);box(x,1.34,z,.58,.12,.58,[.42,.31,.20]);box(x,1.72,z,.50,.10,.50,[.42,.31,.20]);cone(x,1.92,z,.34,.34,4,[.34,.20,.14]);sphere(x,1.28,z,.17,[1.0,.67,.24],12,8);obstacle(x,z,.38);}
+lantern(-9,4);lantern(-4.2,7.4);lantern(-8.6,7.4);lantern(-4.4,2.7);
+// Shrine side pillars and engraved-looking stone blocks.
+for(let side of [-1,1]){let x=-6.6+side*2.55;box(x,1.0,5,.42,2.0,.42,[.48,.48,.45]);box(x,2.05,5,.66,.20,.66,[.62,.53,.39]);box(x,.18,5,.78,.22,.78,[.37,.39,.40]);}
+// Small flower clusters add color and scale to the island.
+function flower(x,z,col){box(x,.70,z,.08,.28,.08,[.16,.40,.20]);sphere(x,.88,z,.16,col,10,6);sphere(x+.12,.84,z,.10,[.96,.88,.62],8,5);}
+for(let i=0;i<34;i++){let a=i*2.399,r=4.2+(i%5)*1.45,x=Math.cos(a)*r,z=Math.sin(a)*r;if(Math.hypot(x,z)<13.3){let c=i%3===0?[.92,.48,.65]:i%3===1?[.72,.62,.95]:[.98,.78,.34];flower(x,z,c);}}
+// Glowing mushrooms tucked beneath the trees.
+for(let i=0;i<10;i++){let a=i*2.4,r=7.2+(i%3)*.7,x=Math.cos(a)*r,z=Math.sin(a)*r;box(x,.78,z,.12,.30,.12,[.72,.72,.66]);sphere(x,.96,z,.34,i%2?[.42,.24,.76]:[.28,.64,.78],12,7);sphere(x,.98,z-.24,.07,[.82,.95,1],8,5);}
+// Crystal garden beside the pond.
+for(let i=0;i<9;i++){let a=i*2.4,r=.65+(i%3)*.48,x=7+Math.cos(a)*r,z=6+Math.sin(a)*r;cone(x,1.18+(i%3)*.16,z,.22+(i%2)*.08,.9+(i%3)*.28,6,i%2?[.30,.78,.94]:[.55,.48,.94]);}
+// Floating rock shards beneath the island edge, visible from the overlook.
+for(let i=0;i<12;i++){let a=i*2.399,r=17.2+(i%4)*1.15,x=Math.cos(a)*r,z=Math.sin(a)*r;let y=-3.2-(i%3)*1.0;sphere(x,y,z,.75+(i%3)*.25,[.34,.37,.42],7,5);cone(x,y-.8,z,.55,.9,6,[.29,.32,.37]);}
+// Narrow waterfall ribbons spill from the island rim.
+for(let i=0;i<4;i++){let a=i*Math.PI/2+.45,x=14.9*Math.cos(a),z=14.9*Math.sin(a);box(x,-1.55,z,.22,3.4,.10,[.22,.66,.83]);sphere(x,-3.25,z,.32,[.36,.78,.90],10,6);}
+// distant clouds
+for(let i=0;i<20;i++){let x=Math.sin(i*8.2)*34,z=Math.cos(i*4.7)*34,y=6+(i%4)*1.1;sphere(x,y,z,1.8,[.91,.96,.98],8,5);sphere(x+1.3,y+.1,z,1.5,[.95,.98,1],8,5);}
+// Ancient Shrine Dungeon: a carved entrance, rune pillars, arena and hidden chamber.
+const dungeonGateX=9,dungeonGateZ=-8;
+box(9,.64,-8,5.2,.22,4.8,[.30,.31,.34]);
+for(const side of [-1,1]){box(9+side*2.0,1.8,-8,.58,3.0,.62,[.34,.33,.32]);box(9+side*2.0,3.38,-8,.88,.24,.9,[.58,.48,.32]);}
+box(9,3.35,-8,4.8,.38,.72,[.38,.35,.31]);box(9,3.62,-8,4.2,.12,.82,[.62,.48,.28]);
+// Rune-lit floor stones lead into the guardian arena.
+for(let i=0;i<5;i++){box(9,.67,-9.2-i*.72,2.0,.10,.52,[.42,.40,.36]);sphere(9,.77,-9.2-i*.72,.12,[.30,.72,.92],10,6);}
+// Four guardian pylons surround the arena.
+for(const [x,z] of [[6,-12],[14,-12],[6,-5],[14,-5]]){box(x,1.25,z,.62,2.5,.62,[.34,.35,.39]);box(x,2.58,z,.94,.24,.94,[.58,.49,.34]);sphere(x,2.82,z,.18,[.34,.72,.95],12,8);}
+// Hidden side chamber and its sealed treasure chest.
+box(5.1,.66,-11.6,3.2,.20,3.0,[.27,.28,.31]);box(5.1,1.0,-13.0,3.2,.65,.28,[.33,.31,.30]);box(5.1,1.0,-10.2,3.2,.65,.28,[.33,.31,.30]);
+box(5.1,1.08,-11.6,1.15,.82,.78,[.38,.19,.09]);box(5.1,1.52,-11.6,1.18,.18,.82,[.72,.49,.16]);sphere(5.1,1.55,-11.99,.12,[.35,.82,.98],10,6);
+// upload static world
+const world=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,world);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(verts),gl.STATIC_DRAW);const worldCount=verts.length/9;
+// player mesh in local coordinates
+const pv=[];function ptri(a,b,c,col){let u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]],nn=norm([u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]);for(const q of [a,b,c])pv.push(...q,...col,...nn);}function pbox(x,y,z,w,h,d,col){let n=pv.length;let old=verts.length;verts.length=0;box(x,y,z,w,h,d,col);let q=verts.splice(0);pv.push(...q);}
+// Stylized fantasy adventurer: rounded hood, layered clothing, leather gear and staff
+function psphere(x,y,z,rx,ry,rz,col,seg=16,rings=10){
+ for(let j=0;j<rings;j++){
+  let p1=-Math.PI/2+j*Math.PI/rings,p2=-Math.PI/2+(j+1)*Math.PI/rings;
+  for(let i=0;i<seg;i++){
+   let a=i*2*Math.PI/seg,b=(i+1)*2*Math.PI/seg;
+   const v=(p,t)=>[x+rx*Math.cos(p)*Math.cos(t),y+ry*Math.sin(p),z+rz*Math.cos(p)*Math.sin(t)];
+   ptri(v(p1,a),v(p1,b),v(p2,b),col);ptri(v(p1,b),v(p2,b),v(p2,a),col);
+  }
+ }
+}
+function pcyl(x,y,z,r1,r2,h,col,n=12){
+ for(let i=0;i<n;i++){
+  let a=i*2*Math.PI/n,b=(i+1)*2*Math.PI/n;
+  let A=[x+Math.cos(a)*r1,y-h/2,z+Math.sin(a)*r1],B=[x+Math.cos(b)*r1,y-h/2,z+Math.sin(b)*r1];
+  let C=[x+Math.cos(b)*r2,y+h/2,z+Math.sin(b)*r2],D=[x+Math.cos(a)*r2,y+h/2,z+Math.sin(a)*r2];
+  ptri(A,B,C,col);ptri(A,C,D,col);
+ }
+}
+// Mage silhouette: flowing midnight-blue robe, soft sleeves, no armor or weapon plates.
+psphere(0,1.12,0,.39,.62,.31,[.13,.20,.43],20,13); // long robe body
+psphere(0,.72,0,.48,.29,.39,[.17,.25,.53],20,12); // flared robe hem
+psphere(0,1.13,-.305,.19,.43,.055,[.35,.48,.82],16,11); // luminous robe panel
+// Fine gold piping and a small moon-shaped clasp, not armor.
+psphere(0,1.54,-.20,.23,.055,.055,[.91,.75,.38],12,7);
+// Loose cloth sleeves and simple hands.
+pcyl(-.47,1.10,0,.17,.14,.66,[.20,.29,.57],16);
+pcyl(.47,1.10,0,.17,.14,.66,[.20,.29,.57],16);
+psphere(-.49,.73,-.015,.13,.13,.13,[.70,.48,.36]);psphere(.49,.73,-.015,.13,.13,.13,[.70,.48,.36]);
+// Simple dark boots beneath the robe.
+pcyl(-.20,.31,0,.13,.12,.42,[.18,.17,.25],14);pcyl(.20,.31,0,.13,.12,.42,[.18,.17,.25],14);
+psphere(-.20,.12,-.09,.17,.10,.24,[.13,.12,.20]);psphere(.20,.12,-.09,.17,.10,.24,[.13,.12,.20]);
+// Face framed by a deep-blue hood and soft hair.
+psphere(0,1.91,-.015,.29,.34,.27,[.72,.48,.34],20,13);
+psphere(0,2.05,.015,.36,.38,.32,[.10,.14,.31],20,13);
+psphere(0,1.88,-.245,.25,.25,.09,[.73,.50,.37],18,12);
+psphere(-.29,1.88,-.03,.12,.25,.18,[.15,.20,.42]);psphere(.29,1.88,-.03,.12,.25,.18,[.15,.20,.42]);
+pbox(0,2.13,-.275,.47,.10,.12,[.10,.13,.28]);
+psphere(-.105,1.94,-.326,.038,.027,.02,[.25,.85,1],10,6);psphere(.105,1.94,-.326,.038,.027,.02,[.25,.85,1],10,6);
+// Short flowing mantle and a small satchel.
+psphere(0,1.57,.20,.36,.22,.10,[.12,.17,.37],16,10);psphere(-.48,.91,.20,.14,.19,.13,[.42,.27,.20]);
+// Signature mage staff with a bright floating crystal.
+pcyl(.72,1.03,.02,.052,.045,2.0,[.39,.25,.13],14);
+psphere(.72,2.10,.02,.15,.18,.15,[.18,.65,.96],16,10);
+psphere(.72,2.10,.02,.075,.10,.075,[.83,.98,1],14,9);
+const playerBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,playerBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(pv),gl.STATIC_DRAW);const playerCount=pv.length/9;
+// Mosswolf companion: rounded body, expressive ears and muzzle
+const wolf=[];
+function wbox(x,y,z,w,h,d,col){let a=verts.length;verts.length=0;box(x,y,z,w,h,d,col);wolf.push(...verts);verts.length=a;}
+function wsphere(x,y,z,r,col){let a=verts.length;verts.length=0;sphere(x,y,z,r,col,14,9);wolf.push(...verts);verts.length=a;}
+wsphere(0,.68,0,.54,[.25,.31,.23]);
+wsphere(.43,.91,-.01,.37,[.34,.42,.28]);
+wsphere(.67,1.02,-.035,.23,[.40,.48,.33]);
+wbox(.55,1.25,-.13,.13,.38,.13,[.22,.28,.21]);
+wbox(.55,1.25,.13,.13,.38,.13,[.22,.28,.21]);
+wsphere(.78,.99,-.20,.075,[.08,.13,.11]);
+wsphere(.78,.99,.13,.075,[.08,.13,.11]);
+for(const x of [-.30,.30])for(const z of [-.28,.28]){
+ wbox(x,.30,z,.17,.48,.17,[.20,.25,.19]);
+ wsphere(x,.12,z,.13,[.19,.23,.18]);
+}
+wsphere(-.43,.79,0,.22,[.22,.29,.22]);
+const wolfBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,wolfBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(wolf),gl.STATIC_DRAW);const wolfCount=wolf.length/9;
+// First hostile creature: a low-level ember demon for the opening combat test.
+const demonVerts=[];function dtri(a,b,c,col){let u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]],nn=norm([u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]);for(const q of [a,b,c])demonVerts.push(...q,...col,...nn);}
+function dsphere(x,y,z,rx,ry,rz,col,seg=14,rings=9){for(let j=0;j<rings;j++){let p1=-Math.PI/2+j*Math.PI/rings,p2=-Math.PI/2+(j+1)*Math.PI/rings;for(let i=0;i<seg;i++){let a=i*2*Math.PI/seg,b=(i+1)*2*Math.PI/seg;const v=(p,t)=>[x+rx*Math.cos(p)*Math.cos(t),y+ry*Math.sin(p),z+rz*Math.cos(p)*Math.sin(t)];dtri(v(p1,a),v(p1,b),v(p2,b),col);dtri(v(p1,b),v(p2,b),v(p2,a),col);}}}
+dsphere(0,.92,0,.48,.62,.35,[.30,.075,.10]);dsphere(0,1.73,-.02,.34,.34,.29,[.42,.10,.12]);dsphere(-.13,1.77,-.285,.045,.045,.025,[1,.62,.12],8,5);dsphere(.13,1.77,-.285,.045,.045,.025,[1,.62,.12],8,5);
+// Curved horns and claw-like arms.
+function dhorn(side){let x=side*.22;dtri([x,1.94,0],[x+side*.24,2.42,.02],[x+side*.08,2.12,-.04],[.12,.08,.09]);dtri([side*.42,1.2,0],[side*.65,.85,-.08],[side*.40,.92,-.12],[.22,.06,.08]);}
+dhorn(-1);dhorn(1);const demonBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,demonBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(demonVerts),gl.STATIC_DRAW);const demonCount=demonVerts.length/9;
+// Shrine Guardian: a towering stone sentinel with a glowing core and crown horns.
+const guardianVerts=[];const oldDemonVerts=demonVerts;
+function gSphere(x,y,z,rx,ry,rz,col,seg=18,rings=12){for(let j=0;j<rings;j++){let p1=-Math.PI/2+j*Math.PI/rings,p2=-Math.PI/2+(j+1)*Math.PI/rings;for(let i=0;i<seg;i++){let a=i*2*Math.PI/seg,b=(i+1)*2*Math.PI/seg;const v=(p,t)=>[x+rx*Math.cos(p)*Math.cos(t),y+ry*Math.sin(p),z+rz*Math.cos(p)*Math.sin(t)];let A=v(p1,a),B=v(p1,b),C=v(p2,b),D=v(p2,a);let u=[B[0]-A[0],B[1]-A[1],B[2]-A[2]],w=[C[0]-A[0],C[1]-A[1],C[2]-A[2]],nn=norm([u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]]);for(const q of [A,B,C,A,C,D])guardianVerts.push(...q,...col,...nn);}}}
+gSphere(0,1.05,0,.78,.95,.62,[.35,.37,.40]);gSphere(0,2.25,0,.58,.58,.54,[.43,.44,.46]);gSphere(0,1.45,-.58,.28,.30,.12,[.20,.78,.98]);
+for(const side of [-1,1]){gSphere(side*.88,1.05,0,.28,.72,.30,[.39,.40,.42]);gSphere(side*.42,2.78,0,.16,.55,.16,[.58,.48,.31]);gSphere(side*.18,2.27,-.48,.10,.08,.06,[.28,.86,1.0],10,7);}
+const guardianBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,guardianBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(guardianVerts),gl.STATIC_DRAW);const guardianCount=guardianVerts.length/9;
+// Bright arcane projectile used by the Mage's attacks.
+const spellStartVertex=verts.length;sphere(0,0,0,.30,[.20,.78,1.0],18,12);const spellVerts=verts.splice(spellStartVertex);const spellBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,spellBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(spellVerts),gl.STATIC_DRAW);const spellCount=spellVerts.length/9;
+// Creation and Destruction companion wisps: distinct divine colours, following the Mage.
+const creationVerts=[];function ctri(a,b,c,col){let u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]],nn=norm([u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]);for(const q of [a,b,c])creationVerts.push(...q,...col,...nn);}
+function csphere(target,x,y,z,r,col){for(let j=0;j<10;j++){let p1=-Math.PI/2+j*Math.PI/10,p2=-Math.PI/2+(j+1)*Math.PI/10;for(let i=0;i<16;i++){let a=i*Math.PI/8,b=(i+1)*Math.PI/8;let v=(p,t)=>[x+r*Math.cos(p)*Math.cos(t),y+r*Math.sin(p),z+r*Math.cos(p)*Math.sin(t)];let A=v(p1,a),B=v(p1,b),C=v(p2,b),D=v(p2,a);let u=[B[0]-A[0],B[1]-A[1],B[2]-A[2]],w=[C[0]-A[0],C[1]-A[1],C[2]-A[2]],nn=norm([u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]]);for(const q of [A,B,C,A,C,D])target.push(...q,...col,...nn);}}}
+csphere(creationVerts,0,0,0,.34,[.18,.72,1]);const creationBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,creationBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(creationVerts),gl.STATIC_DRAW);const creationCount=creationVerts.length/9;
+const destructionVerts=[];csphere(destructionVerts,0,0,0,.34,[.68,.22,.95]);const destructionBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,destructionBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(destructionVerts),gl.STATIC_DRAW);const destructionCount=destructionVerts.length/9;
+// matrix helpers
+function mul(a,b){let o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];return o;}
+function perspective(f,a,n,far){let t=1/Math.tan(f/2),o=new Float32Array(16);o[0]=t/a;o[5]=t;o[10]=(far+n)/(n-far);o[11]=-1;o[14]=2*far*n/(n-far);return o;}
+function look(eye,center){let z=norm([eye[0]-center[0],eye[1]-center[1],eye[2]-center[2]]),x=norm(cross([0,1,0],z)),y=cross(z,x);return new Float32Array([x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x,eye),-dot(y,eye),-dot(z,eye),1]);}
+function norm(v){let l=Math.hypot(...v)||1;return v.map(x=>x/l)}function cross(a,b){return[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]}
+function model(x,y,z,ry=0){let c=Math.cos(ry),s=Math.sin(ry);return new Float32Array([c,0,-s,0,0,1,0,0,s,0,c,0,x,y,z,1]);}
+function draw(buf,count,mvp){gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.enableVertexAttribArray(ap);gl.vertexAttribPointer(ap,3,gl.FLOAT,false,36,0);gl.enableVertexAttribArray(ac);gl.vertexAttribPointer(ac,3,gl.FLOAT,false,36,12);gl.enableVertexAttribArray(an);gl.vertexAttribPointer(an,3,gl.FLOAT,false,36,24);gl.uniformMatrix4fv(um,false,mvp);gl.drawArrays(gl.TRIANGLES,0,count);}
+let px=0,pz=5,py=.8,vy=0,ground=true,yaw=0,pitch=.2,first=false,wolfX=-1,wolfZ=6,divineFavour=0,prayerIndex=0;let playerHP=100,demonHP=60,hasKatana=false,demonX=5,demonZ=-2,demonAlive=true,lastAttack=0,lastDemonHit=0,spellStart=-9999,spellFrom=[0,1,0],spellTo=[0,1,0];let dungeonEntered=false,guardianHP=180,guardianPhase=1,guardianAlive=true,guardianX=12,guardianZ=-10,lastGuardianHit=0,secretFound=false;const keys={};function blocked(x,z){if(Math.hypot(x,z)>14.75)return true;return obstacles.some(o=>Math.hypot(x-o.x,z-o.z)<o.r+.48)}function move(dx,dz){if(!blocked(px+dx,pz))px+=dx;if(!blocked(px,pz+dz))pz+=dz;}
+function jump(){if(ground){vy=7;ground=false}}
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Space')jump()});addEventListener('keyup',e=>keys[e.code]=false);
+for(const [id,code] of [['up','KeyW'],['down','KeyS'],['left','KeyA'],['right','KeyD']]){let b=document.getElementById(id);b.addEventListener('pointerdown',e=>{e.preventDefault();keys[code]=true;b.setPointerCapture(e.pointerId)});['pointerup','pointercancel','lostpointercapture'].forEach(t=>b.addEventListener(t,()=>keys[code]=false));}
+let crystalFound=false;
+function interact(){
+ const gate=Math.hypot(px-dungeonGateX,pz-dungeonGateZ);
+ if(gate<3.4&&!dungeonEntered){dungeonEntered=true;px=9;pz=-8.8;yaw=0;msg.textContent='The Ancient Shrine awakens. The Shrine Guardian rises in the arena!';document.getElementById('demonState').textContent='Dungeon: entered';return;}
+ if(dungeonEntered&&Math.hypot(px-5.1,pz+11.6)<2.4&&!secretFound){secretFound=true;playerHP=Math.min(100,playerHP+35);document.getElementById('playerHP').textContent=playerHP;msg.textContent='SECRET ROOM FOUND! The hidden shrine cache restores 35 health.';return;}
+ const shrine=Math.hypot(px+6.6,pz-6.0);
+ if(shrine<3.0&&!hasKatana){hasKatana=true;document.getElementById('weaponState').textContent='Weapon: Arcane Staff';msg.textContent='The shrine opens. Your staff crystal awakens, strengthening your magic against demons.';return;}
+ if(shrine<3.0&&hasKatana){msg.textContent='The staff crystal hums with power. Your spells can now banish demons.';return;}
+ const d=Math.hypot(px-3.6,pz-2);
+ if(d<3.1&&!crystalFound){crystalFound=true;document.getElementById('crystalState').textContent='Crystal: discovered';msg.textContent='Discovery! You found a Sky Crystal. Your journal has been updated.';return;}
+ if(d<3.1&&crystalFound){msg.textContent='The Sky Crystal glows warmly in your journal.';return;}
+ if(Math.hypot(px+1,pz+8)<4){msg.textContent='A quiet cottage. Someone has left a map on the table.';return;}
+ msg.textContent='Nothing nearby to interact with. Follow the stone path.';
+}
+function attack(){
+ let now=performance.now();
+ if(now-lastAttack<300){return;}
+ lastAttack=now;
+ // Aim the player toward the nearest active target automatically. This avoids
+ // requiring precise camera alignment on touch screens.
+ if(dungeonEntered&&guardianAlive){
+  let dx=guardianX-px,dz=guardianZ-pz,dist=Math.hypot(dx,dz);
+  if(dist<18.0){
+   spellStart=now;spellFrom=[px,py+1.3,pz];spellTo=[guardianX,2.0,guardianZ];
+   yaw=Math.atan2(dx,dz);
+   guardianHP=Math.max(0,guardianHP-24);
+   if(guardianHP===0){
+    if(guardianPhase===1){guardianPhase=2;guardianHP=110;msg.textContent='THE GUARDIAN AWAKENS! Its stone shell breaks and blue fire floods the arena!';}
+    else{guardianAlive=false;msg.textContent='SHRINE GUARDIAN DEFEATED! The ancient seal opens and the dungeon falls silent.';document.getElementById('demonState').textContent='Dungeon: cleared';}
+   }else{msg.textContent=guardianPhase===1?'Direct hit! Your strike cracks the Guardian’s stone armor.':'Direct hit! Your weapon tears through its awakened form!';}
+   document.getElementById('demonHP').textContent=guardianHP;
+   return;
+  }
+  msg.textContent='The Shrine Guardian is too far away. Move toward the glowing guardian in the arena.';return;
+ }
+ if(!demonAlive){msg.textContent='The path is clear.';return;}
+ let dx=demonX-px,dz=demonZ-pz,dist=Math.hypot(dx,dz);
+ if(dist<8.0){
+  spellStart=now;spellFrom=[px,py+1.3,pz];spellTo=[demonX,1.8,demonZ];
+  yaw=Math.atan2(dx,dz);
+  if(!hasKatana){demonHP=Math.max(1,demonHP-20);msg.textContent='Arcane bolt! Your magic wounds the demon, but its core resists. Awaken the shrine crystal to strengthen your spells.';}
+  else{demonHP=Math.max(0,demonHP-20);if(demonHP===0){demonAlive=false;msg.textContent='DEMON BANISHED! Your awakened mage staff releases a burst of arcane light. Your first demon victory is recorded!';document.getElementById('demonState').textContent='Demon: defeated';}else{msg.textContent='ARCANE HIT! A burst of blue magic tears through the demon!';}}
+  document.getElementById('demonHP').textContent=demonHP;
+ }else{msg.textContent='Move closer to the enemy to attack.';}
+}
+const attackButton=document.getElementById('attack');
+// Use click as the primary activation path because iPad and embedded web views
+// reliably synthesize it for both touch and mouse. Pointer/touch fallbacks are
+// kept for viewers that swallow click; the shared cooldown prevents double hits.
+attackButton.addEventListener('click',e=>{e.preventDefault();attack();});
+attackButton.addEventListener('pointerup',e=>{e.preventDefault();attack();});
+attackButton.addEventListener('touchend',e=>{e.preventDefault();attack();},{passive:false});
+addEventListener('keydown',e=>{if((e.code==='KeyF'||e.code==='Enter')&&!e.repeat)attack();});
+document.getElementById('interact').onclick=interact;
+const prayers=[['You','Your arcane presence steadies the Aether.'],['Creation','Creation answers with a small resource blessing.'],['Destruction','Destruction answers with a brief attack blessing.']];document.getElementById('pray').onclick=()=>{const p=prayers[prayerIndex];prayerIndex=(prayerIndex+1)%prayers.length;divineFavour++;document.getElementById('divineState').textContent='Divine favour: '+divineFavour;msg.textContent='You pray to '+p[0]+'. '+p[1]+' (Prototype prayer '+divineFavour+')';};
+document.getElementById('jump').onclick=jump;document.getElementById('camera').onclick=()=>{first=!first;document.getElementById('camera').textContent='CAMERA: '+(first?'FIRST':'THIRD')};document.getElementById('reset').onclick=()=>{px=0;pz=5;py=.8;vy=0;yaw=0;pitch=.2};
+let drag=false,lx=0,ly=0;canvas.addEventListener('pointerdown',e=>{drag=true;lx=e.clientX;ly=e.clientY});addEventListener('pointerup',()=>drag=false);addEventListener('pointermove',e=>{if(!drag)return;let dx=e.clientX-lx,dy=e.clientY-ly;lx=e.clientX;ly=e.clientY;yaw-=dx*.005;pitch=Math.max(-.15,Math.min(.8,pitch+dy*.003));});
+function resize(){let w=innerWidth,h=innerHeight;canvas.width=Math.floor(w*Math.min(devicePixelRatio,1.6));canvas.height=Math.floor(h*Math.min(devicePixelRatio,1.6));gl.viewport(0,0,canvas.width,canvas.height)}addEventListener('resize',resize);resize();gl.enable(gl.DEPTH_TEST);gl.clearColor(.43,.69,.86,1);
+function projectPoint(x,y,z,vp){const cx=vp[0]*x+vp[4]*y+vp[8]*z+vp[12],cy=vp[1]*x+vp[5]*y+vp[9]*z+vp[13],cw=vp[3]*x+vp[7]*y+vp[11]*z+vp[15];if(cw<=.1)return null;return{x:(cx/cw+1)*canvas.width/(2*(canvas.width/window.innerWidth)),y:(1-cy/cw)*canvas.height/(2*(canvas.height/window.innerHeight)),visible:cx/cw>=-1.2&&cx/cw<=1.2&&cy/cw>=-1.2&&cy/cw<=1.2};}
+function placeBar(id,x,y,z,vp,ratio){const el=document.getElementById(id),q=projectPoint(x,y,z,vp);if(!q||!q.visible){el.style.display='none';return;}el.style.display='block';el.style.left=q.x+'px';el.style.top=q.y+'px';const fill=document.getElementById(id==='playerBar'?'playerFill':'enemyFill');fill.style.width=Math.max(0,Math.min(100,ratio))+'%';}
+let last=performance.now();function frame(now){requestAnimationFrame(frame);try{let dt=Math.min((now-last)/1000,.04);last=now;let x=0,z=0;if(keys.KeyW||keys.ArrowUp)z-=1;if(keys.KeyS||keys.ArrowDown)z+=1;if(keys.KeyA||keys.ArrowLeft)x-=1;if(keys.KeyD||keys.ArrowRight)x+=1;let len=Math.hypot(x,z);if(len){x/=len;z/=len;let wx=x*Math.cos(yaw)+z*Math.sin(yaw),wz=-x*Math.sin(yaw)+z*Math.cos(yaw);move(wx*5*dt,wz*5*dt);}
+vy-=17*dt;py+=vy*dt;if(py<=.8){py=.8;vy=0;ground=true;}let target=[px,py+1.2,pz];let eye;if(first){eye=[px,py+1.55,pz];let dir=[Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)];target=[eye[0]+dir[0],eye[1]+dir[1],eye[2]-dir[2]];}else{eye=[px+Math.sin(yaw)*9,py+5.0,pz+Math.cos(yaw)*9];}
+let proj=perspective(1.05,canvas.width/canvas.height,.1,160),view=look(eye,target),vp=mul(proj,view);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);draw(world,worldCount,vp);
+let ry=len?Math.atan2(x*Math.cos(yaw)+z*Math.sin(yaw),z*Math.cos(yaw)-x*Math.sin(yaw)):yaw;let walkBob=len?Math.sin(now*.012)*.045:Math.sin(now*.002)*.012;
+draw(playerBuf,playerCount,mul(vp,model(px,py-.8+walkBob,pz,ry)));if(now-spellStart<420){let st=Math.max(0,(now-spellStart)/420),sx=spellFrom[0]+(spellTo[0]-spellFrom[0])*st,sy=spellFrom[1]+(spellTo[1]-spellFrom[1])*st+.18*Math.sin(st*Math.PI),sz=spellFrom[2]+(spellTo[2]-spellFrom[2])*st;draw(spellBuf,spellCount,mul(vp,model(sx,sy,sz)));}placeBar('playerBar',px,py+1.95,pz,vp,playerHP);
+let tx=px-Math.sin(ry)*1.7,tz=pz-Math.cos(ry)*1.7;wolfX+=(tx-wolfX)*Math.min(1,dt*3);wolfZ+=(tz-wolfZ)*Math.min(1,dt*3);let wolfBob=Math.sin(now*.010)*.035;
+draw(wolfBuf,wolfCount,mul(vp,model(wolfX,.8+wolfBob,wolfZ,ry)));
+// The two divine helpers hover at either shoulder and follow the player.
+const spiritBob=Math.sin(now*.003)*.16;draw(creationBuf,creationCount,mul(vp,model(px-1.25,py+2.35+spiritBob,pz-.35)));draw(destructionBuf,destructionCount,mul(vp,model(px+1.25,py+2.35-spiritBob,pz-.35)));
+if(demonAlive){let dd=Math.hypot(px-demonX,pz-demonZ);if(dd>2.15&&dd<13){demonX+=(px-demonX)/dd*Math.min(dt*1.0,dd-2.15);demonZ+=(pz-demonZ)/dd*Math.min(dt*1.0,dd-2.15);}if(dd<1.65&&now-lastDemonHit>1300){playerHP=Math.max(0,playerHP-8);document.getElementById('playerHP').textContent=playerHP;lastDemonHit=now;msg.textContent='The ember demon hit you! Move away or fight back.';if(playerHP===0){playerHP=100;px=0;pz=5;document.getElementById('playerHP').textContent=playerHP;msg.textContent='You were defeated and returned to the starting point.';}}draw(demonBuf,demonCount,mul(vp,model(demonX,.8+Math.sin(now*.004)*.06,demonZ,Math.atan2(px-demonX,pz-demonZ))));document.getElementById('enemyName').textContent='EMBER DEMON';placeBar('enemyBar',demonX,2.65,demonZ,vp,demonHP/60*100);}else if(!dungeonEntered){document.getElementById('enemyBar').style.display='none';}
+if(dungeonEntered&&guardianAlive){let gd=Math.hypot(px-guardianX,pz-guardianZ);if(gd>2.7&&gd<16){guardianX+=(px-guardianX)/gd*Math.min(dt*(guardianPhase===1?0.72:1.15),gd-2.7);guardianZ+=(pz-guardianZ)/gd*Math.min(dt*(guardianPhase===1?0.72:1.15),gd-2.7);}if(gd<3.2&&now-lastGuardianHit>(guardianPhase===1?1550:1050)){playerHP=Math.max(0,playerHP-(guardianPhase===1?9:14));document.getElementById('playerHP').textContent=playerHP;lastGuardianHit=now;msg.textContent=guardianPhase===1?'The Guardian slams the ground. Get out of its reach!':'The awakened Guardian releases a burst of blue fire!';if(playerHP===0){playerHP=100;px=0;pz=5;dungeonEntered=false;document.getElementById('playerHP').textContent=playerHP;msg.textContent='The Guardian defeated you. You awaken back at the island entrance.';}}draw(guardianBuf,guardianCount,mul(vp,model(guardianX,Math.sin(now*.002)*.035,guardianZ,Math.atan2(px-guardianX,pz-guardianZ))));document.getElementById('enemyName').textContent='SHRINE GUARDIAN';placeBar('enemyBar',guardianX,3.55,guardianZ,vp,guardianHP/(guardianPhase===1?180:110)*100);}
+if(demonAlive&&Math.hypot(px-demonX,pz-demonZ)<4)msg.textContent='An Ember Demon is nearby. Press ATTACK (or F) to fight!';else if(Math.hypot(px-3.6,pz-2)<2.5)msg.textContent=crystalFound?'The Sky Crystal glows in your journal.':'A Sky Crystal hums nearby. Press INTERACT to discover it.';
+else if(Math.hypot(px+6.6,pz-6)<3)msg.textContent=hasKatana?'The Japanese shrine is quiet. Your katana spirit is awake.':'An ancient Japanese weapon shrine stands here. Press INTERACT to claim its katana.';else if(dungeonEntered&&guardianAlive&&Math.hypot(px-guardianX,pz-guardianZ)<5)msg.textContent='SHRINE GUARDIAN • '+(guardianPhase===1?'STONE SENTINEL':'AWAKENED SENTINEL')+' • HP '+guardianHP;else if(dungeonEntered&&!secretFound&&Math.hypot(px-5.1,pz+11.6)<2.8)msg.textContent='A hidden chamber glimmers behind the pillars. Press INTERACT for its cache.';else if(!dungeonEntered&&Math.hypot(px-dungeonGateX,pz-dungeonGateZ)<3.6)msg.textContent='ANCIENT SHRINE DUNGEON • Press INTERACT to enter.';else if(Math.hypot(px-7,pz-6)<3)msg.textContent='A clear pond shimmers beside the path.';
+else if(Math.hypot(px+1,pz+8)<4)msg.textContent='A quiet cottage stands beside the trail.';
+else msg.textContent='Explore Skyreach. Creation and Destruction are beside you; PRAY to seek their favour.';
+gl.flush();}catch(err){msg.textContent='Skyreach graphics error: '+err.message;console.error(err);}}
+requestAnimationFrame(frame);
+})();
+</script></body></html>
